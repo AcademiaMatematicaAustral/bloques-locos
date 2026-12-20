@@ -74,6 +74,7 @@
       cursor: pointer;
     }
     button:active { transform: scale(0.97); }
+    #btnSound { font-size: 12px; padding-inline: 4px; white-space: nowrap; }
     .controls {
       display: grid;
       grid-template-columns: repeat(4, 68px);
@@ -100,6 +101,7 @@
       <canvas id="next" width="96" height="96"></canvas>
       <button id="btnPause">Pausa</button>
       <button id="btnCrazy">Modo Loco: ON</button>
+      <button id="btnSound" type="button" aria-pressed="true">Sonido: ON</button>
       <button id="btnRestart">Reiniciar</button>
     </div>
   </div>
@@ -136,6 +138,86 @@
 
     let grid, piece, nextPiece, score, lines, level, paused, gameOver, crazyMode = true;
     let dropCounter = 0, lastTime = 0;
+
+    // Tonos breves generados en el navegador; no requieren archivos ni conexión.
+    const soundButton = document.getElementById("btnSound");
+    const soundKey = "bloques-locos-sonido";
+    const AudioEngine = window.AudioContext || window.webkitAudioContext;
+    const effects = {
+      move: [[315, 0, .04, .10, "sine"]],
+      rotate: [[520, 0, .055, .16, "triangle"]],
+      lock: [[150, 0, .075, .23, "sine"]],
+      line: [[523, 0, .085, .22, "triangle"], [659, .075, .085, .22, "triangle"], [784, .15, .13, .23, "triangle"]],
+      crazy: [[440, .24, .09, .25, "triangle"], [880, .33, .09, .24, "triangle"], [1047, .42, .15, .22, "sine"]],
+      over: [[392, .08, .13, .22, "triangle"], [294, .22, .14, .24, "triangle"], [196, .36, .23, .21, "sine"]]
+    };
+    let soundOn = true, audioCtx, soundGain, resumePending, lastMoveSound = -Infinity;
+    try { soundOn = localStorage.getItem(soundKey) !== "off"; } catch {}
+
+    function syncSoundButton() {
+      soundButton.textContent = "Sonido: " + (soundOn ? "ON" : "OFF");
+      soundButton.setAttribute("aria-pressed", String(soundOn));
+      if (soundGain) soundGain.gain.setValueAtTime(soundOn ? .30 : 0, audioCtx.currentTime);
+    }
+
+    function unlockAudio() {
+      if (!soundOn || !AudioEngine) return;
+      try {
+        if (!audioCtx) {
+          audioCtx = new AudioEngine();
+          soundGain = audioCtx.createGain();
+          soundGain.gain.value = .30;
+          soundGain.connect(audioCtx.destination);
+        }
+        if (audioCtx.state !== "running" && !resumePending) {
+          resumePending = audioCtx.resume().catch(() => {}).finally(() => { resumePending = null; });
+        }
+      } catch {}
+    }
+
+    function playSfx(effect, after = 0) {
+      if (!soundOn || !audioCtx || !soundGain) return;
+      if (audioCtx.state !== "running") {
+        if (!after && resumePending) resumePending.then(() => playSfx(effect, 1));
+        return;
+      }
+      const now = audioCtx.currentTime;
+      if (effect === "move") {
+        if (now - lastMoveSound < .065) return;
+        lastMoveSound = now;
+      }
+      try {
+        for (const [frequency, offset, duration, volume, waveform] of effects[effect]) {
+          const start = now + offset;
+          const oscillator = audioCtx.createOscillator();
+          const envelope = audioCtx.createGain();
+          oscillator.type = waveform;
+          oscillator.frequency.value = frequency;
+          envelope.gain.setValueAtTime(.0001, start);
+          envelope.gain.exponentialRampToValueAtTime(volume, start + .009);
+          envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
+          oscillator.connect(envelope);
+          envelope.connect(soundGain);
+          oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
+          oscillator.start(start);
+          oscillator.stop(start + duration + .005);
+        }
+      } catch {}
+    }
+
+    soundButton.addEventListener("click", () => {
+      soundOn = !soundOn;
+      try { localStorage.setItem(soundKey, soundOn ? "on" : "off"); } catch {}
+      syncSoundButton();
+      if (soundOn) { unlockAudio(); playSfx("rotate"); }
+    });
+    document.addEventListener("click", (event) => {
+      if (event.target !== soundButton && event.target.closest("button")) unlockAudio();
+    }, true);
+    document.addEventListener("keydown", (event) => {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) unlockAudio();
+    }, true);
+    syncSoundButton();
 
     function createGrid() {
       return Array.from({ length: ROWS }, () => Array(COLS).fill(0));
@@ -205,11 +287,14 @@
         score += pts * level;
         lines += cleared;
         level = Math.floor(lines / 10) + 1;
+        playSfx("line");
         if (crazyMode && lines % 3 === 0) {
           score += 50;
+          playSfx("crazy");
         }
         updateHud();
       }
+      return cleared;
     }
 
     function drop() {
@@ -218,10 +303,13 @@
       if (collide(grid, piece)) {
         piece.y--;
         merge();
-        sweep();
+        if (!sweep()) playSfx("lock");
         piece = nextPiece;
         nextPiece = randomPiece();
-        if (collide(grid, piece)) gameOver = true;
+        if (collide(grid, piece)) {
+          gameOver = true;
+          playSfx("over");
+        }
       }
       dropCounter = 0;
     }
@@ -230,6 +318,7 @@
       if (paused || gameOver) return;
       piece.x += dir;
       if (collide(grid, piece)) piece.x -= dir;
+      else playSfx("move");
     }
 
     function doRotate() {
@@ -237,6 +326,7 @@
       const prev = piece.matrix;
       piece.matrix = rotate(piece.matrix);
       if (collide(grid, piece)) piece.matrix = prev;
+      else playSfx("rotate");
     }
 
     function drawMatrix(context, matrix, offsetX, offsetY, cellSize) {
@@ -289,6 +379,7 @@
     document.getElementById("btnCrazy").onclick = (e) => {
       crazyMode = !crazyMode;
       e.target.textContent = "Modo Loco: " + (crazyMode ? "ON" : "OFF");
+      if (crazyMode) playSfx("rotate");
     };
 
     document.addEventListener("keydown", (e) => {
