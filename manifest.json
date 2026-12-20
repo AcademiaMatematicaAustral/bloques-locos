@@ -1,0 +1,10 @@
+{
+  "name": "Bloques Locos",
+  "short_name": "Bloques Locos",
+  "description": "Juego de bloques creado por Alberto Sánchez Valenzuela",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait"
+}
